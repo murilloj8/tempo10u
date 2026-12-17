@@ -44,6 +44,9 @@
   .pv-speed button.on { background: var(--bordeaux); color: #fff; }
   .pv-spots { margin-left: 0; }
   .pv-prev:disabled { opacity: .35; cursor: default; }
+  .pv-ask { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 14px; border-radius: 999px; }
+  .pv-ask .q-ic { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--blue); color: var(--ink); font-weight: 900; }
+  .pv-ask.off { opacity: .75; } .pv-ask.off .q-ic { background: #ddd; color: #777; }
   .pv-decision { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(31,26,28,.35); border-radius: 10px; }
   .pv-decision .box { background: #fff; border-radius: 18px; padding: 22px 24px; max-width: 360px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.3); border-top: 6px solid var(--blue); }
   .pv-decision h3 { color: var(--bordeaux); font-size: 22px; margin: 4px 0 8px; }
@@ -82,20 +85,37 @@
     return out.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ");
   }
 
-  /* Spots: "high" = the play as drawn; "low" = the whole formation pulled toward the baseline.
-     Distances from the basket shrink, so cuts and layups at the rim stay where they are. */
-  // Show only the part of the half court where the action is (baseline to a little past the top of the key).
-  const VIEW_H = 445;
+  /* Spots — the same play drawn two ways:
+     "high": as drawn, but the post (#5's spot on the block) sets up higher, between the block and the elbow.
+     "low":  the formation pulled toward the baseline, with the wings (#2 and #3's spots) down in the corners,
+             almost in line with the block. Cuts and layups at the rim stay where they are. */
+  const VIEW_H = 445;   // show only the action area: baseline to a little past the top of the key
   const LOW = 0.8, RIM_Y = 68;
-  function lowered(play) {
+  const WINGS = [[78, 212], [572, 212], [86, 214], [564, 214]];
+  const near = (x, y, [a, b], r) => Math.hypot(x - a, y - b) <= r;
+  const corner = (x) => [x < 325 ? 36 : 614, 104];
+  const inPost = (x, y) => y >= 90 && y <= 130 && ((x >= 395 && x <= 460) || (x >= 190 && x <= 255));
+  function respot(play, spot) {
     const p = JSON.parse(JSON.stringify(play));
     const fy = (y) => (y > RIM_Y ? RIM_Y + (y - RIM_Y) * LOW : y);
-    const pt = (a) => [a[0], fy(a[1])];
-    ["off", "def"].forEach((side) => Object.keys(p.start[side] || {}).forEach((k) => (p.start[side][k] = pt(p.start[side][k]))));
+    const off = (x, y) => {
+      if (spot === "low") { const w = WINGS.find((c) => near(x, y, c, 30)); return w ? corner(x) : [x, fy(y)]; }
+      return inPost(x, y) ? [x, 178] : [x, y];
+    };
+    const def = (x, y) => {
+      if (spot === "low") {
+        const w = WINGS.find((c) => near(x, y, c, 100));
+        if (w) { const [cx, cy] = corner(w[0]); return [cx + (325 - cx) * 0.3, cy - 8]; }
+        return [x, fy(y)];
+      }
+      return [x, y];
+    };
+    const map = (key, x, y) => (String(key)[0] === "X" ? def(x, y) : off(x, y));
+    ["off", "def"].forEach((side) => Object.keys(p.start[side] || {}).forEach((k) => (p.start[side][k] = map(k, ...p.start[side][k]))));
     Object.values(p.phases).forEach((ph) => {
-      Object.keys(ph.moves || {}).forEach((k) => (ph.moves[k] = ph.moves[k].map(([t, x, y]) => [t, x, fy(y)])));
-      (ph.trails || []).forEach((tr) => (tr.pts = tr.pts.map(pt)));
-      (ph.ball || []).forEach((b) => { if (b.toXY) b.toXY = pt(b.toXY); if (b.atXY) b.atXY = pt(b.atXY); });
+      Object.keys(ph.moves || {}).forEach((k) => (ph.moves[k] = ph.moves[k].map(([t, x, y]) => [t, ...map(k, x, y)])));
+      (ph.trails || []).forEach((tr) => (tr.pts = tr.pts.map(([x, y]) => off(x, y))));
+      (ph.ball || []).forEach((b) => { if (b.toXY) b.toXY = off(...b.toXY); if (b.atXY) b.atXY = off(...b.atXY); });
     });
     return p;
   }
@@ -103,7 +123,7 @@
   function mount(root, original, opts) {
     opts = opts || {};
     const spot = original.oob ? "high" : (opts.spot || "high");
-    const play = spot === "low" ? lowered(original) : original;
+    const play = original.oob ? original : respot(original, spot);
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     root.innerHTML = `
       <div class="pv">
@@ -121,8 +141,9 @@
             <button class="secondary pv-prev round sm" title="Previous step" aria-label="Previous step">${TEMPO.icon("prev", 22)}</button>
             <button class="secondary pv-next round sm" title="Next step" aria-label="Next step">${TEMPO.icon("next", 22)}</button>
             <button class="ghost pv-restart round sm" title="Restart" aria-label="Restart">${TEMPO.icon("restart", 22)}</button>
+            <button class="ghost pv-ask" type="button" aria-pressed="true" title="Turn the &quot;Is she open?&quot; questions on or off"></button>
             <div class="pv-speed"><span>Speed</span><button data-s="0.5" class="${(opts.speed || 0.5) === 0.5 ? "on" : ""}">½×</button><button data-s="1" class="${opts.speed === 1 ? "on" : ""}">1×</button></div>
-            ${original.oob ? "" : `<div class="pv-speed pv-spots"><span>Spots</span><button data-p="high" class="${spot === "high" ? "on" : ""}" title="Players spread out high, closer to half court">High</button><button data-p="low" class="${spot === "low" ? "on" : ""}" title="Players set up low, closer to the baseline">Low</button></div>`}
+            ${original.oob ? "" : `<div class="pv-speed pv-spots"><span>Spots</span><button data-p="high" class="${spot === "high" ? "on" : ""}" title="High: guards spread out toward half court, post between the block and the elbow">High</button><button data-p="low" class="${spot === "low" ? "on" : ""}" title="Low: everyone closer to the baseline, wings in the corners">Low</button></div>`}
           </div>
         </div>
         <aside class="grid" style="gap:14px">
@@ -171,6 +192,9 @@
     // state
     let pos, holder, phaseId, t, playing = false, speed = opts.speed || 0.5, last = null, stepMode = false, trails = [], ballAt = null, focusRings = [];
     let hist = [];          // phases entered so far, for the Previous button
+    // Decision questions on/off. Off: the play doesn't stop to ask — it keeps going (the "No" path, keep the motion going).
+    let ask = true; try { ask = localStorage.getItem("tempo-play-ask") !== "off"; } catch (e) {}
+    const askBtn = () => { const b = $(".pv-ask"); b.innerHTML = `<span class="q-ic">?</span> Questions: <b>${ask ? "On" : "Off"}</b>`; b.setAttribute("aria-pressed", String(ask)); b.classList.toggle("off", !ask); };
     const start = () => {
       hist = [];
       pos = {}; Object.entries({ ...play.start.off, ...(play.start.def || {}) }).forEach(([k, v]) => pos[k] = v.slice());
@@ -197,9 +221,11 @@
       $(".pv-caption").innerHTML = ph.caption;
       gFocus.innerHTML = ""; focusRings = (ph.focus || []).map((k) => ({ k, el: el("circle", { r: 32, fill: "#F2C94C", "fill-opacity": .35, stroke: "#E0A800", "stroke-width": 4 }, gFocus) }));
       $(".pv-decision").classList.add("hidden");
-      if (ph.decision) {
+      if (ph.decision && ask) {
         $(".pv-q").textContent = ph.decision.question; $(".pv-hint").textContent = ph.decision.hint || "";
         $(".pv-decision").classList.remove("hidden"); pause();
+      } else if (ph.decision) {
+        $(".pv-caption").innerHTML = ph.caption + ` <i>(${esc(ph.decision.question)} Not this time — keep going!)</i>`;
       }
       render();
     }
@@ -240,7 +266,8 @@
     }
     function advance() {
       const ph = play.phases[phaseId];
-      if (ph.decision) return false;
+      if (ph.decision && ask) return false;
+      if (ph.decision) { enter(ph.decision.no); return true; }
       finishPhase();
       if (!ph.next) { pause(); setPlayBtn("replay"); return false; }
       if (ph.next === "@restart") { start(); return true; }
@@ -272,15 +299,16 @@
       if (play.phases[phaseId].hold) { stepMode = true; pause(); return; }   // wait for Next before the action
       playIt();
     }
-    $(".pv-play").onclick = () => { stepMode = false; if (playing) pause(); else if (!play.phases[phaseId].decision) playIt(); };
+    const waiting = () => !!play.phases[phaseId].decision && ask;
+    $(".pv-play").onclick = () => { stepMode = false; if (playing) pause(); else if (!waiting()) playIt(); };
     $(".pv-next").onclick = () => {
-      if (play.phases[phaseId].decision) return;
+      if (waiting()) return;
       stepMode = true;
       if ($(".pv-play").dataset.state === "replay") { start(); playIt(); return; }
       const ph = play.phases[phaseId];
       const still = !ph.moves && !ph.ball;
       if (t > 0 || still) { t = ph.dur; render(); if (!advance()) return; }
-      if (play.phases[phaseId].decision) return;
+      if (waiting()) return;
       playIt();
     };
     // Previous: rebuild the play silently up to the step before, then wait there.
@@ -295,12 +323,20 @@
       start();
       for (let i = 1; i <= target; i++) { t = play.phases[phaseId].dur; finishPhase(); enter(path[i]); }
       t = 0; render();
-      if (play.phases[phaseId].decision) $(".pv-decision").classList.remove("hidden");
+      if (play.phases[phaseId].decision && ask) $(".pv-decision").classList.remove("hidden");
       setPlayBtn("play"); updatePrev();
     }
     const isStill = (ph) => !ph.moves && !ph.ball;
     function updatePrev() { $(".pv-prev").disabled = hist.length <= 1 && t === 0; }
     $(".pv-prev").onclick = goBack;
+    askBtn();
+    $(".pv-ask").onclick = () => {
+      ask = !ask; askBtn();
+      try { localStorage.setItem("tempo-play-ask", ask ? "on" : "off"); } catch (e) {}
+      const ph = play.phases[phaseId];
+      if (ph.decision && !ask) { $(".pv-decision").classList.add("hidden"); enter(ph.decision.no); if (!stepMode) playIt(); }
+      else if (ph.decision && ask) enter(phaseId);
+    };
     if (root._pvTimer) clearInterval(root._pvTimer);
     root._pvTimer = setInterval(updatePrev, 300);
     $(".pv-restart").onclick = () => { stepMode = false; pause(); setPlayBtn("play"); start(); };
