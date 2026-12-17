@@ -42,6 +42,8 @@
   .pv-speed { display: flex; gap: 4px; align-items: center; font-weight: 700; font-size: 14px; margin-left: auto; }
   .pv-speed button { padding: 8px 12px; background: #fff; color: var(--bordeaux); border: 2px solid var(--bordeaux); }
   .pv-speed button.on { background: var(--bordeaux); color: #fff; }
+  .pv-spots { margin-left: 0; }
+  .pv-prev:disabled { opacity: .35; cursor: default; }
   .pv-decision { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(31,26,28,.35); border-radius: 10px; }
   .pv-decision .box { background: #fff; border-radius: 18px; padding: 22px 24px; max-width: 360px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.3); border-top: 6px solid var(--blue); }
   .pv-decision h3 { color: var(--bordeaux); font-size: 22px; margin: 4px 0 8px; }
@@ -80,7 +82,26 @@
     return out.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ");
   }
 
-  function mount(root, play) {
+  /* Spots: "high" = the play as drawn; "low" = the whole formation pulled toward the baseline.
+     Distances from the basket shrink, so cuts and layups at the rim stay where they are. */
+  const LOW = 0.8, RIM_Y = 68;
+  function lowered(play) {
+    const p = JSON.parse(JSON.stringify(play));
+    const fy = (y) => (y > RIM_Y ? RIM_Y + (y - RIM_Y) * LOW : y);
+    const pt = (a) => [a[0], fy(a[1])];
+    ["off", "def"].forEach((side) => Object.keys(p.start[side] || {}).forEach((k) => (p.start[side][k] = pt(p.start[side][k]))));
+    Object.values(p.phases).forEach((ph) => {
+      Object.keys(ph.moves || {}).forEach((k) => (ph.moves[k] = ph.moves[k].map(([t, x, y]) => [t, x, fy(y)])));
+      (ph.trails || []).forEach((tr) => (tr.pts = tr.pts.map(pt)));
+      (ph.ball || []).forEach((b) => { if (b.toXY) b.toXY = pt(b.toXY); if (b.atXY) b.atXY = pt(b.atXY); });
+    });
+    return p;
+  }
+
+  function mount(root, original, opts) {
+    opts = opts || {};
+    const spot = original.oob ? "high" : (opts.spot || "high");
+    const play = spot === "low" ? lowered(original) : original;
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     root.innerHTML = `
       <div class="pv">
@@ -95,9 +116,11 @@
           <div class="pv-caption" aria-live="polite"></div>
           <div class="pv-controls">
             <button class="pv-play round sm" data-state="play" title="Play" aria-label="Play">${TEMPO.icon("play", 22)}</button>
+            <button class="secondary pv-prev round sm" title="Previous step" aria-label="Previous step">${TEMPO.icon("prev", 22)}</button>
             <button class="secondary pv-next round sm" title="Next step" aria-label="Next step">${TEMPO.icon("next", 22)}</button>
             <button class="ghost pv-restart round sm" title="Restart" aria-label="Restart">${TEMPO.icon("restart", 22)}</button>
-            <div class="pv-speed"><span>Speed</span><button data-s="0.5" class="on">½×</button><button data-s="1">1×</button></div>
+            <div class="pv-speed"><span>Speed</span><button data-s="0.5" class="${(opts.speed || 0.5) === 0.5 ? "on" : ""}">½×</button><button data-s="1" class="${opts.speed === 1 ? "on" : ""}">1×</button></div>
+            ${original.oob ? "" : `<div class="pv-speed pv-spots"><span>Spots</span><button data-p="high" class="${spot === "high" ? "on" : ""}" title="Players spread out high, closer to half court">High</button><button data-p="low" class="${spot === "low" ? "on" : ""}" title="Players set up low, closer to the baseline">Low</button></div>`}
           </div>
         </div>
         <aside class="grid" style="gap:14px">
@@ -144,15 +167,17 @@
       `<li data-id="${it.id}" class="${play.phases[it.id] && play.phases[it.id].decision ? "dec" : ""}">${it.html}</li>`).join("");
 
     // state
-    let pos, holder, phaseId, t, playing = false, speed = 0.5, last = null, stepMode = false, trails = [], ballAt = null, focusRings = [];
+    let pos, holder, phaseId, t, playing = false, speed = opts.speed || 0.5, last = null, stepMode = false, trails = [], ballAt = null, focusRings = [];
+    let hist = [];          // phases entered so far, for the Previous button
     const start = () => {
+      hist = [];
       pos = {}; Object.entries({ ...play.start.off, ...(play.start.def || {}) }).forEach(([k, v]) => pos[k] = v.slice());
       holder = play.start.ball; ballAt = null; trails.forEach((x) => x.el.remove()); trails = [];
       $(".pv-score").setAttribute("opacity", 0); svg.querySelector(".pv-rim").setAttribute("stroke-width", 3);
       enter(play.first);
     };
     function enter(id) {
-      phaseId = id; t = 0;
+      phaseId = id; t = 0; hist.push(id);
       const ph = play.phases[id];
       if (ph.clearTrails) { trails.forEach((x) => x.el.remove()); trails = []; }
       trails.forEach((x) => { x.old = true; x.el.setAttribute("opacity", .25); });
@@ -256,11 +281,37 @@
       if (play.phases[phaseId].decision) return;
       playIt();
     };
+    // Previous: rebuild the play silently up to the step before, then wait there.
+    function goBack() {
+      pause(); stepMode = true;
+      const path = hist.slice();
+      const curPh = play.phases[phaseId];
+      const played = t > 0 && !(curPh.decision);
+      let target = played ? path.length - 1 : path.length - 2;       // undo this step, or go to the one before
+      while (target > 0 && isStill(play.phases[path[target]]) && !play.phases[path[target]].decision) target--;
+      if (target < 0) target = 0;
+      start();
+      for (let i = 1; i <= target; i++) { t = play.phases[phaseId].dur; finishPhase(); enter(path[i]); }
+      t = 0; render();
+      if (play.phases[phaseId].decision) $(".pv-decision").classList.remove("hidden");
+      setPlayBtn("play"); updatePrev();
+    }
+    const isStill = (ph) => !ph.moves && !ph.ball;
+    function updatePrev() { $(".pv-prev").disabled = hist.length <= 1 && t === 0; }
+    $(".pv-prev").onclick = goBack;
+    if (root._pvTimer) clearInterval(root._pvTimer);
+    root._pvTimer = setInterval(updatePrev, 300);
     $(".pv-restart").onclick = () => { stepMode = false; pause(); setPlayBtn("play"); start(); };
     $(".yes").onclick = () => answer(true);
     $(".no").onclick = () => answer(false);
-    root.querySelectorAll(".pv-speed button").forEach((b) => b.onclick = () => {
-      speed = +b.dataset.s; root.querySelectorAll(".pv-speed button").forEach((o) => o.classList.toggle("on", o === b));
+    root.querySelectorAll(".pv-speed button[data-s]").forEach((b) => b.onclick = () => {
+      speed = +b.dataset.s; root.querySelectorAll(".pv-speed button[data-s]").forEach((o) => o.classList.toggle("on", o === b));
+    });
+    root.querySelectorAll(".pv-spots button").forEach((b) => b.onclick = () => {
+      if (b.dataset.p === spot) return;
+      pause(); playing = false;
+      try { localStorage.setItem("tempo-play-spot", b.dataset.p); } catch (e) {}
+      mount(root, original, { spot: b.dataset.p, speed });     // redraw the play from the start with the new spots
     });
     start();   // starts paused: the player chooses Play or Next step
   }

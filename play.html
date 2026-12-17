@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tempo 10U — Play</title>
-<link rel="stylesheet" href="css/style.css?v=20261119f">
+<link rel="stylesheet" href="css/style.css?v=20261217a">
 </head>
 <body>
 <main>
@@ -16,10 +16,10 @@
   <div id="viewer"></div>
   <div class="no-print" style="display:flex;justify-content:center;margin-top:24px"><a class="btn ghost" href="plays.html">← All plays</a></div>
 </main>
-<script src="js/config.js?v=20261119f"></script>
-<script src="js/app.js?v=20261119f"></script>
-<script src="js/plays-data.js?v=20261119f"></script>
-<script src="js/play-engine.js?v=20261119f"></script>
+<script src="js/config.js?v=20261217a"></script>
+<script src="js/app.js?v=20261217a"></script>
+<script src="js/plays-data.js?v=20261217a"></script>
+<script src="js/play-engine.js?v=20261217a"></script>
 <script>
 (async function () {
   if (!(await TEMPO.boot("plays", { study: true }))) return;
@@ -27,7 +27,8 @@
   document.title = "Tempo 10U — " + play.title;
   document.getElementById("ptitle").textContent = play.title;
   document.getElementById("psub").textContent = play.sub;
-  TEMPO_PLAY.mount(document.getElementById("viewer"), play);
+  let spot = "high"; try { spot = localStorage.getItem("tempo-play-spot") || "high"; } catch (e) {}
+  TEMPO_PLAY.mount(document.getElementById("viewer"), play, { spot });
   window.addEventListener("hashchange", () => location.reload());
 })();
 </script>

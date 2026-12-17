@@ -4,7 +4,7 @@
 window.TEMPO_PLAYS = {
   /* ===================== PLAY 1: SCREEN & CUT (with read) ===================== */
   "screen-cut": {
-    title: "Motion",
+    title: "Dez",
     sub: "Screen, cut, read: is the cutter open? If not, keep the motion going on the other side.",
     tips: ["#5: set a strong, still screen. No moving!", "#3: wait for the screen, then cut close past it.", "Ball handler: never force a pass. Be patient!", "Everyone: after a screen, fill the open spot."],
     start: {
@@ -356,7 +356,7 @@ window.TEMPO_PLAYS["scramble"] = {
   const SPOT = { tl: [232, 400], tr: [418, 400], lw: [86, 214], rw: [564, 214], lb: [238, 112], rb: [412, 112] };
   const BASKET = [325, 68];
   const play = {
-    title: "4-Out Motion",
+    title: "Dot",
     sub: "Four out, one in. Pass, screen away, cut, fill. #5 follows the ball block to block.",
     tips: ["Spacing: stay 12–15 feet apart on the 3-point line.", "Pass, then screen AWAY from the ball.", "Cutter: wait for the screen, go around the OUTSIDE of the screener, then cut hard to the basket and fill the open spot.", "#5: always move to the block on the ball side.", "Never force it — swing the ball and run it again."],
     start: {
