@@ -84,6 +84,8 @@
 
   /* Spots: "high" = the play as drawn; "low" = the whole formation pulled toward the baseline.
      Distances from the basket shrink, so cuts and layups at the rim stay where they are. */
+  // Show only the part of the half court where the action is (baseline to a little past the top of the key).
+  const VIEW_H = 445;
   const LOW = 0.8, RIM_Y = 68;
   function lowered(play) {
     const p = JSON.parse(JSON.stringify(play));
@@ -107,7 +109,7 @@
       <div class="pv">
         <div>
           <div class="pv-stage">
-            <svg viewBox="0 0 650 611" role="img" aria-label="${esc(play.title)} animation">${COURT}</svg>
+            <svg viewBox="0 0 650 ${VIEW_H}" role="img" aria-label="${esc(play.title)} animation">${COURT}</svg>
             <div class="pv-decision hidden"><div class="box">
               <div class="kicker">Decision</div><h3 class="pv-q"></h3><p class="pv-hint"></p>
               <div class="row"><button class="yes round" title="Yes" aria-label="Yes">${TEMPO.icon("check", 30)}</button><button class="no round" title="No" aria-label="No">${TEMPO.icon("x", 30)}</button></div>
@@ -138,7 +140,7 @@
     const $ = (s) => root.querySelector(s);
     const svg = $("svg"), gFocus = $(".pv-focus"), gOff = $(".pv-off"), gDef = $(".pv-def"), gTr = $(".pv-trails"), gBall = $(".pv-ball");
     if (play.oob) {
-      svg.setAttribute("viewBox", "0 -56 650 667");
+      svg.setAttribute("viewBox", `0 -56 650 ${VIEW_H + 56}`);
       $(".pv-oob").innerHTML = `<rect x="0" y="-56" width="650" height="56" fill="#c9cdd2"/><line x1="0" y1="0" x2="650" y2="0" stroke="${B}" stroke-width="4"/>` +
         `<text x="630" y="-20" text-anchor="end" font-size="16" font-weight="800" fill="#666" font-family="system-ui">OUT OF BOUNDS · BASELINE</text>`;
     }
