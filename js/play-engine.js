@@ -117,7 +117,59 @@
       (ph.trails || []).forEach((tr) => (tr.pts = tr.pts.map(([x, y]) => off(x, y))));
       (ph.ball || []).forEach((b) => { if (b.toXY) b.toXY = off(...b.toXY); if (b.atXY) b.atXY = off(...b.atXY); });
     });
+    aimScreens(play, p);
     return p;
+  }
+
+  /* Screens follow the defender. Walk the play along its main path (always "No" at a decision) in both
+     the drawn version and the moved one. For every screen, the screener ends up in the same spot next to
+     the defender she screens as in the drawn play — wherever that defender now stands. */
+  function aimScreens(orig, moved) {
+    const D = (q, r) => Math.hypot(q[0] - r[0], q[1] - r[1]);
+    const posO = {}, posM = {};
+    ["off", "def"].forEach((side) => Object.keys(orig.start[side] || {}).forEach((k) => { posO[k] = orig.start[side][k].slice(); posM[k] = moved.start[side][k].slice(); }));
+    const seen = new Set(); let id = orig.first;
+    while (id && !seen.has(id) && orig.phases[id]) {
+      seen.add(id);
+      const po = orig.phases[id], pm = moved.phases[id];
+      // where everyone ends this step
+      const endO = { ...posO }, endM = { ...posM };
+      Object.keys(po.moves || {}).forEach((k) => { const a = po.moves[k], b = pm.moves[k]; endO[k] = a[a.length - 1].slice(1); endM[k] = b[b.length - 1].slice(1); });
+      (po.trails || []).forEach((tr, ti) => {
+        if (tr.kind !== "screen") return;
+        const tEnd = tr.pts[tr.pts.length - 1];
+        const scr = Object.keys(po.moves || {}).filter((k) => k[0] !== "X").sort((a, b) => D(endO[a], tEnd) - D(endO[b], tEnd))[0];
+        if (!scr || D(endO[scr], tEnd) > 20) return;
+        const dfd = Object.keys(endO).filter((k) => k[0] === "X" && k !== "X" + scr).sort((a, b) => D(endO[a], endO[scr]) - D(endO[b], endO[scr]))[0];
+        if (!dfd) return;
+        const want = [endM[dfd][0] + endO[scr][0] - endO[dfd][0], endM[dfd][1] + endO[scr][1] - endO[dfd][1]];
+        const was = endM[scr].slice();
+        if (D(want, was) < 2) return;
+        // move the screener's finish, the screen line, and any later step that starts from her old spot
+        const ks = pm.moves[scr]; ks[ks.length - 1] = [ks[ks.length - 1][0], ...want];
+        const tm = pm.trails[ti]; tm.pts[tm.pts.length - 1] = [want[0] + tEnd[0] - endO[scr][0], want[1] + tEnd[1] - endO[scr][1]];
+        Object.entries(moved.phases).forEach(([pid, q]) => {
+          if (pid === id) return;
+          (q.moves && q.moves[scr] || []).forEach((k) => { if (D(k.slice(1), was) < 3) { k[1] = want[0]; k[2] = want[1]; } });
+          (q.trails || []).forEach((t2) => { if (D(t2.pts[0], was) < 3) t2.pts[0] = want.slice(); });
+        });
+        endM[scr] = want;
+        // the player being freed cuts off the screen: her first move keeps the same spacing to the screener as drawn
+        const cutter = dfd.slice(1), nx = po.decision ? po.decision.no : po.next;
+        [id, nx].forEach((pid) => {
+          const qo = orig.phases[pid], qm = moved.phases[pid];
+          if (!qo || !qo.moves || !qo.moves[cutter] || !qm.moves[cutter]) return;
+          const k0 = qo.moves[cutter][0];
+          if (k0[0] === 0 || pid === id && qo.moves[cutter].length < 2) return;
+          if (D(k0.slice(1), endO[scr]) > 90) return;          // only a cut that starts by going past the screen
+          const nk = [want[0] + k0[1] - endO[scr][0], want[1] + k0[2] - endO[scr][1]];
+          qm.moves[cutter][0] = [k0[0], ...nk];
+          (qo.trails || []).forEach((t2, j) => { if (t2.kind === "cut" && t2.pts.length > 2 && D(t2.pts[1], k0.slice(1)) < 3) qm.trails[j].pts[1] = nk.slice(); });
+        });
+      });
+      Object.assign(posO, endO); Object.assign(posM, endM);
+      id = po.decision ? po.decision.no : po.next;
+    }
   }
 
   function mount(root, original, opts) {
@@ -142,8 +194,8 @@
             <button class="secondary pv-next round sm" title="Next step" aria-label="Next step">${TEMPO.icon("next", 22)}</button>
             <button class="ghost pv-restart round sm" title="Restart" aria-label="Restart">${TEMPO.icon("restart", 22)}</button>
             <button class="ghost pv-ask" type="button" aria-pressed="true" title="Turn the &quot;Is she open?&quot; questions on or off"></button>
-            <div class="pv-speed"><span>Speed</span><button data-s="0.5" class="${(opts.speed || 0.5) === 0.5 ? "on" : ""}">½×</button><button data-s="1" class="${opts.speed === 1 ? "on" : ""}">1×</button></div>
-            ${original.oob ? "" : `<div class="pv-speed pv-spots"><span>Spots</span><button data-p="high" class="${spot === "high" ? "on" : ""}" title="High: guards spread out toward half court, post between the block and the elbow">High</button><button data-p="low" class="${spot === "low" ? "on" : ""}" title="Low: everyone closer to the baseline, wings in the corners">Low</button></div>`}
+            <div class="pv-speed" title="Speed"><button data-s="0.5" class="${(opts.speed || 0.5) === 0.5 ? "on" : ""}">½×</button><button data-s="1" class="${opts.speed === 1 ? "on" : ""}">1×</button></div>
+            ${original.oob ? "" : `<div class="pv-speed pv-spots" title="Where players set up"><button data-p="high" class="${spot === "high" ? "on" : ""}" title="High: guards spread out toward half court, post between the block and the elbow">High</button><button data-p="low" class="${spot === "low" ? "on" : ""}" title="Low: everyone closer to the baseline, wings in the corners">Low</button></div>`}
           </div>
         </div>
         <aside class="grid" style="gap:14px">
@@ -194,7 +246,7 @@
     let hist = [];          // phases entered so far, for the Previous button
     // Decision questions on/off. Off: the play doesn't stop to ask — it keeps going (the "No" path, keep the motion going).
     let ask = true; try { ask = localStorage.getItem("tempo-play-ask") !== "off"; } catch (e) {}
-    const askBtn = () => { const b = $(".pv-ask"); b.innerHTML = `<span class="q-ic">?</span> Questions: <b>${ask ? "On" : "Off"}</b>`; b.setAttribute("aria-pressed", String(ask)); b.classList.toggle("off", !ask); };
+    const askBtn = () => { const b = $(".pv-ask"); b.innerHTML = `<span class="q-ic">?</span><b>${ask ? "On" : "Off"}</b>`; b.title = `"Is she open?" questions: ${ask ? "on" : "off"}`; b.setAttribute("aria-label", b.title); b.setAttribute("aria-pressed", String(ask)); b.classList.toggle("off", !ask); };
     const start = () => {
       hist = [];
       pos = {}; Object.entries({ ...play.start.off, ...(play.start.def || {}) }).forEach(([k, v]) => pos[k] = v.slice());
